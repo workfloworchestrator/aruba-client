@@ -3,7 +3,7 @@
 All notable changes to `aruba-client`. Versions are the git tags and GitHub releases; release
 notes for each version are also on the [releases page](https://github.com/workfloworchestrator/aruba-client/releases).
 
-## 0.5.0 (unreleased)
+## 0.5.0 (2026-12-09)
 
 ### Added
 
