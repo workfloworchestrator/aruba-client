@@ -213,13 +213,42 @@ Observed codes: `400 HPE_GL_ERROR_BAD_REQUEST` (`limit` above 100), `400
 HPE_GL_NETWORKING_UXI_MALFORMED_CURSOR`, `403 HPE_GL_ERROR_FORBIDDEN` (wrong region or
 instance), `404 HPE_GL_ERROR_NOT_FOUND` (unknown sensor), `429 HPE_GL_ERROR_TOO_MANY_REQUESTS`.
 
+## License expiry (GreenLake subscriptions)
+
+Licenses are HPE GreenLake *subscriptions*. In an MSP setup they all live in the MSP
+workspace's pool, so these calls use the MSP token only (no tenant exchange); the MSP API
+client needs the `ccs.subscription-management.subscription.read` permission. The tenant
+link comes from the GreenLake device inventory: every device carries its
+`tenantWorkspaceId` and the subscription it consumes. The `tags` on a subscription are
+hand-typed free text and are not used.
+
+```python
+from aruba_client import get_expiring_subscriptions, get_msp_subscriptions, get_subscriptions
+
+# Subscriptions used by this tenant's devices, soonest-ending first (TenantSubscription)
+for sub in get_subscriptions("My Tenant").parsed():
+    print(sub.key, sub.tier, sub.end_time, sub.days_remaining(), sub.device_count)
+    if sub.details:  # full pool entry (Subscription): sku, status, quantity, is_eval, ...
+        print(sub.details.sku, sub.details.status, sub.details.quantity)
+
+# Only those ending within 90 days (already expired ones included)
+expiring = get_expiring_subscriptions("My Tenant", within_days=90)
+
+# The whole MSP pool, including subscriptions no device uses
+pool = get_msp_subscriptions().parsed()
+```
+
+One subscription key can be shared by several tenants; `device_count` counts only this
+tenant's devices. A tenant-scoped token is rejected by the subscriptions API
+(`401 HPE_GL_DM_INVALID_ACCOUNT`), which is why everything goes through the MSP token.
+
 ## Schema Models
 
 Response shapes are documented by the pydantic models in `aruba_client.schema`.
 Models: `DeviceHealth`, `Site`/`SiteRegistry`, `SiteConfig`, `AccessPoint`,
 `AccessPointDetail`, `Radio`, `Port`, `Wlan`, `Device`, `InventoryDevice`,
 `Client`, `Switch`, `SwitchDetail`, `SwitchInterface`, `SwitchVlan`, `Gateway`,
-`GatewayPort`, and for UXI `UxiGroup`/`UxiGroupRegistry`, `UxiSensor`,
+`GatewayPort`, `Subscription`, `TenantSubscription`, and for UXI `UxiGroup`/`UxiGroupRegistry`, `UxiSensor`,
 `UxiSensorGroupAssignment`, `UxiSensorStatus`, `UxiSensorIssue`.
 
 All models subclass `_ArubaModel` which uses `extra="ignore"`: unknown API fields

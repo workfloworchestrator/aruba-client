@@ -173,6 +173,20 @@ def _exchange_for_tenant_token(msp_token: str, tenant_workspace_id: str, oauth_u
     return token_data["access_token"]
 
 
+def _msp_token_from_config(config: ArubaConfig) -> str:
+    """Validate the MSP settings in ``config`` and return a (cached) MSP access token."""
+    msp_client_id = config.MSP_CLIENT_ID.get_secret_value()
+    msp_client_secret = config.MSP_CLIENT_SECRET.get_secret_value()
+    msp_workspace_id = config.MSP_WORKSPACE_ID.get_secret_value()
+
+    if not all([msp_client_id, msp_client_secret, msp_workspace_id]):
+        raise ArubaClientError(
+            "Missing MSP settings: ARUBA_MSP_CLIENT_ID, ARUBA_MSP_CLIENT_SECRET, ARUBA_MSP_WORKSPACE_ID"
+        )
+
+    return _get_msp_token(msp_client_id, msp_client_secret, msp_workspace_id, config.GREENLAKE_OAUTH_URL)
+
+
 def get_central_client(customer_name: str, *, config: ArubaConfig | None = None) -> NewCentralBase:
     """Create a NewCentralBase client for a tenant using MSP token exchange.
 
@@ -185,16 +199,7 @@ def get_central_client(customer_name: str, *, config: ArubaConfig | None = None)
     if config is None:
         config = ArubaConfig()
 
-    msp_client_id = config.MSP_CLIENT_ID.get_secret_value()
-    msp_client_secret = config.MSP_CLIENT_SECRET.get_secret_value()
-    msp_workspace_id = config.MSP_WORKSPACE_ID.get_secret_value()
-
-    if not all([msp_client_id, msp_client_secret, msp_workspace_id]):
-        raise ArubaClientError(
-            "Missing MSP settings: ARUBA_MSP_CLIENT_ID, ARUBA_MSP_CLIENT_SECRET, ARUBA_MSP_WORKSPACE_ID"
-        )
-
-    msp_token = _get_msp_token(msp_client_id, msp_client_secret, msp_workspace_id, config.GREENLAKE_OAUTH_URL)
+    msp_token = _msp_token_from_config(config)
     tenant_workspace_id = _resolve_workspace_id(msp_token, customer_name)
     tenant_token = _exchange_for_tenant_token(msp_token, tenant_workspace_id, config.GREENLAKE_OAUTH_URL)
 
@@ -216,16 +221,7 @@ def get_msp_tenant_names(*, config: ArubaConfig | None = None) -> list[str]:
     if config is None:
         config = ArubaConfig()
 
-    msp_client_id = config.MSP_CLIENT_ID.get_secret_value()
-    msp_client_secret = config.MSP_CLIENT_SECRET.get_secret_value()
-    msp_workspace_id = config.MSP_WORKSPACE_ID.get_secret_value()
-
-    if not all([msp_client_id, msp_client_secret, msp_workspace_id]):
-        raise ArubaClientError(
-            "Missing MSP settings: ARUBA_MSP_CLIENT_ID, ARUBA_MSP_CLIENT_SECRET, ARUBA_MSP_WORKSPACE_ID"
-        )
-
-    msp_token = _get_msp_token(msp_client_id, msp_client_secret, msp_workspace_id, config.GREENLAKE_OAUTH_URL)
+    msp_token = _msp_token_from_config(config)
     return sorted(_fetch_msp_tenants(msp_token).keys())
 
 
