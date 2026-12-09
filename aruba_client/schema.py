@@ -24,6 +24,7 @@ untouched ``list[dict]``/``dict`` when the API has drifted ahead of a model.
 """
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any, Generic, Self, TypeVar
 
 from pydantic import BaseModel, ConfigDict
@@ -55,6 +56,33 @@ def _s(raw: dict, key: str) -> str:
     """Read ``key`` from ``raw`` as a string, mapping a missing/None value to ""."""
     value = raw.get(key)
     return "" if value is None else str(value)
+
+
+def _as_utc(moment: datetime) -> datetime:
+    """Make ``moment`` timezone-aware, reading a naive datetime as UTC."""
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
+def _dt(raw: dict, key: str) -> datetime | None:
+    """Parse an ISO-8601 timestamp (e.g. ``2028-08-27T00:00:00.000Z``) as an aware datetime.
+
+    A timestamp without an offset is read as UTC; missing/empty/garbled -> None.
+    """
+    value = raw.get(key)
+    if not value:
+        return None
+    try:
+        return _as_utc(datetime.fromisoformat(str(value)))
+    except ValueError:
+        return None
+
+
+def _i(raw: dict, key: str) -> int:
+    """Read an integer that the API may send as a string (GreenLake quantities); invalid -> 0."""
+    try:
+        return int(raw.get(key) or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 class _ArubaModel(BaseModel):
@@ -1091,3 +1119,100 @@ class UxiSensorStatus(_ArubaModel):
             issues=UxiSensorIssue.list_from_raw(raw.get("issues") or []),
             raw=raw,
         )
+
+
+class Subscription(_ArubaModel):
+    """One subscription (license) from the GreenLake MSP pool (``/subscriptions/v1/subscriptions``).
+
+    ``subscription_type`` is e.g. ``CENTRAL_AP``/``CENTRAL_SWITCH``/``CENTRAL_GW``/``UXI_SENSOR_CLOUD``;
+    ``status`` is ``STARTED``, ``ENDED`` or ``NONE`` (not yet started). ``quantity`` is the number
+    of seats and ``available_quantity`` the unused ones. ``tags`` are free text set by hand in
+    GreenLake and not a reliable tenant link; see :class:`TenantSubscription` for that.
+    """
+
+    id: str = ""
+    key: str = ""
+    subscription_type: str = ""
+    status: str = ""
+    sku: str = ""
+    sku_description: str = ""
+    tier: str = ""
+    tier_description: str = ""
+    quantity: int = 0
+    available_quantity: int = 0
+    is_eval: bool = False
+    start_time: datetime | None = None
+    end_time: datetime | None = None
+    tags: dict[str, str] = {}
+    raw: dict[str, Any] = {}
+
+    @classmethod
+    def from_raw(cls, raw: dict) -> "Subscription":
+        return cls(
+            id=_s(raw, "id"),
+            key=_s(raw, "key"),
+            subscription_type=_s(raw, "subscriptionType"),
+            status=_s(raw, "subscriptionStatus"),
+            sku=_s(raw, "sku"),
+            sku_description=_s(raw, "skuDescription"),
+            tier=_s(raw, "tier"),
+            tier_description=_s(raw, "tierDescription"),
+            quantity=_i(raw, "quantity"),
+            available_quantity=_i(raw, "availableQuantity"),
+            is_eval=bool(raw.get("isEval")),
+            start_time=_dt(raw, "startTime"),
+            end_time=_dt(raw, "endTime"),
+            tags={str(k): str(v) for k, v in (raw.get("tags") or {}).items()},
+            raw=raw,
+        )
+
+
+class TenantSubscription(_ArubaModel):
+    """A subscription in use by one tenant's devices, as returned by ``subscriptions.get_subscriptions``.
+
+    Built from the GreenLake device inventory: ``device_count`` is the number of this tenant's
+    devices that consume the subscription (one subscription key can be shared by several
+    tenants). ``details`` holds the full pool entry (sku, status, quantity) when available.
+
+    The raw row is ``{"subscription": <device subscription entry>, "deviceCount": int,
+    "deviceTypes": [str], "details": <pool entry or None>}``.
+    """
+
+    id: str = ""
+    key: str = ""
+    tier: str = ""
+    start_time: datetime | None = None
+    end_time: datetime | None = None
+    device_count: int = 0
+    device_types: list[str] = []
+    details: Subscription | None = None
+    raw: dict[str, Any] = {}
+
+    @classmethod
+    def from_raw(cls, raw: dict) -> "TenantSubscription":
+        sub = raw.get("subscription") or {}
+        details = raw.get("details")
+        return cls(
+            id=_s(sub, "id"),
+            key=_s(sub, "key"),
+            tier=_s(sub, "tier"),
+            start_time=_dt(sub, "startTime"),
+            end_time=_dt(sub, "endTime"),
+            device_count=_i(raw, "deviceCount"),
+            device_types=list(raw.get("deviceTypes") or []),
+            details=Subscription.from_raw(details) if details else None,
+            raw=raw,
+        )
+
+    def days_remaining(self, now: datetime | None = None) -> int | None:
+        """Whole days until ``end_time`` (negative once expired); ``None`` without an end date.
+
+        A naive ``now`` is taken to be UTC.
+        """
+        if self.end_time is None:
+            return None
+        return (self.end_time - (_as_utc(now) if now else datetime.now(UTC))).days
+
+    def is_expired(self, now: datetime | None = None) -> bool:
+        """True once ``end_time`` has passed. A naive ``now`` is taken to be UTC."""
+        return self.end_time is not None and self.end_time <= (_as_utc(now) if now else datetime.now(UTC))

@@ -36,10 +36,12 @@ from aruba_client.schema import (
     Site,
     SiteConfig,
     SiteRegistry,
+    Subscription,
     Switch,
     SwitchDetail,
     SwitchInterface,
     SwitchVlan,
+    TenantSubscription,
     UxiGroup,
     UxiGroupRegistry,
     UxiSensor,
@@ -48,6 +50,7 @@ from aruba_client.schema import (
     UxiSensorStatus,
     Wlan,
 )
+from aruba_client.subscriptions import get_expiring_subscriptions, get_msp_subscriptions, get_subscriptions
 from aruba_client.uxi import UxiClient, UxiGroupNotFoundError, get_uxi_client
 
 __all__ = [
@@ -56,10 +59,13 @@ __all__ = [
     "ArubaCustomerNotFoundError",
     "CentralResponse",
     "get_central_client",
+    "get_expiring_subscriptions",
+    "get_msp_subscriptions",
     "get_msp_tenant_names",
     "get_new_central_aps",
     "get_new_central_site_configs",
     "get_new_central_sites",
+    "get_subscriptions",
     "get_uxi_client",
     "UxiClient",
     "UxiConfig",
@@ -77,10 +83,12 @@ __all__ = [
     "Site",
     "SiteConfig",
     "SiteRegistry",
+    "Subscription",
     "Switch",
     "SwitchDetail",
     "SwitchInterface",
     "SwitchVlan",
+    "TenantSubscription",
     "UxiGroup",
     "UxiGroupRegistry",
     "UxiSensor",

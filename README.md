@@ -52,4 +52,16 @@ sensors = uxi.get_group_sensors(client, registry.subtree_ids(group)).parsed()
 online = sum(uxi.get_sensor_status(client, s.id).parsed().is_online is True for s in sensors)
 ```
 
+### License expiry
+
+Subscriptions (licenses) are read from the HPE GreenLake MSP workspace with the same MSP
+credentials; the MSP API client needs `ccs.subscription-management.subscription.read`:
+
+```python
+from aruba_client import get_expiring_subscriptions
+
+for sub in get_expiring_subscriptions("My Tenant", within_days=90):
+    print(sub.key, sub.tier, sub.end_time, sub.device_count)
+```
+
 See the [documentation](https://aruba-client.readthedocs.io) for full API reference.
