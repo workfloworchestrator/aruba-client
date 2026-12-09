@@ -1216,3 +1216,87 @@ class TenantSubscription(_ArubaModel):
     def is_expired(self, now: datetime | None = None) -> bool:
         """True once ``end_time`` has passed. A naive ``now`` is taken to be UTC."""
         return self.end_time is not None and self.end_time <= (_as_utc(now) if now else datetime.now(UTC))
+
+
+class DeviceSubscription(_ArubaModel):
+    """One subscription a device consumes, as listed on its GreenLake device row.
+
+    The raw row is ``{"subscription": <device subscription entry>, "details": <pool entry or None>}``.
+    """
+
+    id: str = ""
+    key: str = ""
+    tier: str = ""
+    start_time: datetime | None = None
+    end_time: datetime | None = None
+    details: Subscription | None = None
+
+    @classmethod
+    def from_raw(cls, raw: dict) -> "DeviceSubscription":
+        sub = raw.get("subscription") or {}
+        details = raw.get("details")
+        return cls(
+            id=_s(sub, "id"),
+            key=_s(sub, "key"),
+            tier=_s(sub, "tier"),
+            start_time=_dt(sub, "startTime"),
+            end_time=_dt(sub, "endTime"),
+            details=Subscription.from_raw(details) if details else None,
+        )
+
+
+class DeviceSubscriptions(_ArubaModel):
+    """A device of a tenant with the subscriptions it consumes, as returned by
+    ``subscriptions.get_device_subscriptions``.
+
+    Built from the GreenLake device inventory (``/devices/v1/devices``). ``serial`` matches the
+    serial of the AP in Central. A device can list more than one subscription (an old and a
+    renewed one), so :meth:`end_time` is the latest end and :meth:`current` the subscription
+    that has it.
+
+    The raw row is ``{"device": <GreenLake device row>, "subscriptions": [{"subscription": ...,
+    "details": ...}]}``.
+    """
+
+    serial: str = ""
+    mac: str = ""
+    name: str = ""
+    model: str = ""
+    device_type: str = ""
+    subscriptions: list[DeviceSubscription] = []
+    raw: dict[str, Any] = {}
+
+    @classmethod
+    def from_raw(cls, raw: dict) -> "DeviceSubscriptions":
+        device = raw.get("device") or {}
+        return cls(
+            serial=_s(device, "serialNumber"),
+            mac=_s(device, "macAddress"),
+            name=_s(device, "deviceName"),
+            model=_s(device, "model"),
+            device_type=_s(device, "deviceType"),
+            subscriptions=DeviceSubscription.list_from_raw(raw.get("subscriptions") or []),
+            raw=raw,
+        )
+
+    def current(self) -> DeviceSubscription | None:
+        """The subscription with the latest end date; ``None`` when the device has none with an end date."""
+        dated = [s for s in self.subscriptions if s.end_time is not None]
+        return max(dated, key=lambda s: s.end_time or datetime.min.replace(tzinfo=UTC)) if dated else None
+
+    def end_time(self) -> datetime | None:
+        """Latest end date over the device's subscriptions, ``None`` without any."""
+        current = self.current()
+        return current.end_time if current else None
+
+    def days_remaining(self, now: datetime | None = None) -> int | None:
+        """Whole days until :meth:`end_time` (negative once expired). A naive ``now`` is taken to be UTC."""
+        end = self.end_time()
+        if end is None:
+            return None
+        return (end - (_as_utc(now) if now else datetime.now(UTC))).days
+
+    def is_expired(self, now: datetime | None = None) -> bool:
+        """True once the latest subscription has ended. A naive ``now`` is taken to be UTC."""
+        end = self.end_time()
+        return end is not None and end <= (_as_utc(now) if now else datetime.now(UTC))

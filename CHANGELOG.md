@@ -3,6 +3,21 @@
 All notable changes to `aruba-client`. Versions are the git tags and GitHub releases; release
 notes for each version are also on the [releases page](https://github.com/workfloworchestrator/aruba-client/releases).
 
+## 0.5.0 (unreleased)
+
+### Added
+
+- **License per device**: `get_device_subscriptions(customer_name, *, pool=None)` returns one `DeviceSubscriptions` per GreenLake device of the tenant (serial, MAC, name, model, device type) with the subscriptions it consumes, so a caller can store the license end date on each AP.
+  - `DeviceSubscriptions.current()` is the subscription with the latest end (a renewed device lists the old and the new one); `end_time()`, `days_remaining()` and `is_expired()` follow it.
+  - `pool` takes the raw rows of `get_msp_subscriptions()`, so a caller walking all tenants fetches the pool once.
+- New models `DeviceSubscription` and `DeviceSubscriptions` in `aruba_client.schema`.
+
+### Changed
+
+- `get_subscriptions` and `get_device_subscriptions` share one helper for the tenant's device inventory. Behaviour is unchanged.
+
+[Full diff](https://github.com/workfloworchestrator/aruba-client/compare/0.4.0...0.5.0)
+
 ## 0.4.0 (2026-12-09)
 
 ### Added

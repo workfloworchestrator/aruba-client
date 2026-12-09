@@ -64,4 +64,14 @@ for sub in get_expiring_subscriptions("My Tenant", within_days=90):
     print(sub.key, sub.tier, sub.end_time, sub.device_count)
 ```
 
+Per device (serial) instead of per subscription, e.g. to store the license end on each AP:
+
+```python
+from aruba_client import get_device_subscriptions, get_msp_subscriptions
+
+pool = get_msp_subscriptions().raw  # fetch the pool once when walking all tenants
+for device in get_device_subscriptions("My Tenant", pool=pool).parsed():
+    print(device.serial, device.end_time(), device.days_remaining())
+```
+
 See the [documentation](https://aruba-client.readthedocs.io) for full API reference.

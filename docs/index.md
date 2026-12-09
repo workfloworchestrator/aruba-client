@@ -238,6 +238,24 @@ expiring = get_expiring_subscriptions("My Tenant", within_days=90)
 pool = get_msp_subscriptions().parsed()
 ```
 
+### Per device
+
+`get_device_subscriptions` keeps the device level: one `DeviceSubscriptions` per GreenLake
+device of the tenant (`serial`, `mac`, `name`, `model`, `device_type`) with the subscriptions it
+consumes. The serial is the one Central reports for the AP, so this is the way to put a license
+end date on each AP. A renewed device lists its old and its new subscription: `current()` is the
+one with the latest end, `end_time()` and `days_remaining()` follow it. Devices without a
+subscription are included with an empty list.
+
+```python
+from aruba_client import get_device_subscriptions, get_msp_subscriptions
+
+pool = get_msp_subscriptions().raw  # optional: fetch the pool once for all tenants
+for device in get_device_subscriptions("My Tenant", pool=pool).parsed():
+    sub = device.current()
+    print(device.serial, device.end_time(), device.days_remaining(), sub and sub.tier)
+```
+
 One subscription key can be shared by several tenants; `device_count` counts only this
 tenant's devices. A tenant-scoped token is rejected by the subscriptions API
 (`401 HPE_GL_DM_INVALID_ACCOUNT`), which is why everything goes through the MSP token.
@@ -248,7 +266,7 @@ Response shapes are documented by the pydantic models in `aruba_client.schema`.
 Models: `DeviceHealth`, `Site`/`SiteRegistry`, `SiteConfig`, `AccessPoint`,
 `AccessPointDetail`, `Radio`, `Port`, `Wlan`, `Device`, `InventoryDevice`,
 `Client`, `Switch`, `SwitchDetail`, `SwitchInterface`, `SwitchVlan`, `Gateway`,
-`GatewayPort`, `Subscription`, `TenantSubscription`, and for UXI `UxiGroup`/`UxiGroupRegistry`, `UxiSensor`,
+`GatewayPort`, `Subscription`, `TenantSubscription`, `DeviceSubscriptions`/`DeviceSubscription`, and for UXI `UxiGroup`/`UxiGroupRegistry`, `UxiSensor`,
 `UxiSensorGroupAssignment`, `UxiSensorStatus`, `UxiSensorIssue`.
 
 All models subclass `_ArubaModel` which uses `extra="ignore"`: unknown API fields

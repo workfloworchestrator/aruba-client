@@ -28,6 +28,8 @@ subscription key can be spread over the devices of several tenants.
 So :func:`get_subscriptions` lists the tenant's devices (server-side filtered on
 ``tenantWorkspaceId``), groups their subscriptions, and enriches each with its pool entry.
 :func:`get_expiring_subscriptions` narrows that to the ones ending within N days.
+:func:`get_device_subscriptions` keeps the device level instead: per device (serial) the
+subscriptions it consumes, so a caller can store the license end date on each AP.
 """
 
 from collections import defaultdict
@@ -41,7 +43,14 @@ import structlog
 from aruba_client._http import ArubaClientError, _request_with_retry
 from aruba_client.client import _msp_token_from_config, _paginate, _resolve_workspace_id
 from aruba_client.config import ArubaConfig
-from aruba_client.schema import CentralResponse, Subscription, TenantSubscription, _as_utc, _dt
+from aruba_client.schema import (
+    CentralResponse,
+    DeviceSubscriptions,
+    Subscription,
+    TenantSubscription,
+    _as_utc,
+    _dt,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -123,6 +132,18 @@ def get_msp_subscriptions(*, config: ArubaConfig | None = None) -> CentralRespon
     return CentralResponse(rows, Subscription.list_from_raw)
 
 
+def _fetch_tenant_devices(msp_token: str, workspace_id: str) -> list[dict]:
+    """The GreenLake device inventory of one tenant workspace (server-side filtered)."""
+    return _fetch_all(
+        GREENLAKE_DEVICES_URL,
+        msp_token,
+        page_size=DEVICES_PAGE_SIZE,
+        context="GreenLake devices",
+        permission=DEVICES_PERMISSION,
+        params={"filter": f"tenantWorkspaceId eq '{workspace_id}'"},
+    )
+
+
 def _group_device_subscriptions(devices: list[dict], pool: list[dict]) -> list[dict]:
     """Turn device rows into one row per subscription (see ``TenantSubscription`` for the shape)."""
     pool_by_id = {row.get("id"): row for row in pool}
@@ -165,16 +186,7 @@ def get_subscriptions(
         config = ArubaConfig()
 
     msp_token = _msp_token_from_config(config)
-    workspace_id = _resolve_workspace_id(msp_token, customer_name)
-
-    devices = _fetch_all(
-        GREENLAKE_DEVICES_URL,
-        msp_token,
-        page_size=DEVICES_PAGE_SIZE,
-        context="GreenLake devices",
-        permission=DEVICES_PERMISSION,
-        params={"filter": f"tenantWorkspaceId eq '{workspace_id}'"},
-    )
+    devices = _fetch_tenant_devices(msp_token, _resolve_workspace_id(msp_token, customer_name))
     rows = _group_device_subscriptions(devices, _fetch_pool(msp_token))
     logger.info("Fetched tenant subscriptions", customer=customer_name, devices=len(devices), subscriptions=len(rows))
     return CentralResponse(rows, TenantSubscription.list_from_raw)
@@ -195,3 +207,38 @@ def get_expiring_subscriptions(
     cutoff = now + timedelta(days=within_days)
     subscriptions = get_subscriptions(customer_name, config=config).parsed()
     return [s for s in subscriptions if s.end_time is not None and s.end_time <= cutoff]
+
+
+def get_device_subscriptions(
+    customer_name: str,
+    *,
+    pool: list[dict] | None = None,
+    config: ArubaConfig | None = None,
+) -> CentralResponse[list[dict], list[DeviceSubscriptions]]:
+    """Every GreenLake device of ``customer_name`` with the subscriptions it consumes.
+
+    One row per device, in inventory order; devices without a subscription are included with an
+    empty list. Each subscription carries its pool entry (sku, status, eval) when available.
+
+    ``pool`` takes the raw rows of :func:`get_msp_subscriptions` (``.raw``). A caller that walks
+    all tenants fetches the pool once and passes it here; without it, this call fetches the pool
+    itself. See :class:`~aruba_client.schema.DeviceSubscriptions`.
+    """
+    if config is None:
+        config = ArubaConfig()
+
+    msp_token = _msp_token_from_config(config)
+    devices = _fetch_tenant_devices(msp_token, _resolve_workspace_id(msp_token, customer_name))
+    pool_by_id = {row.get("id"): row for row in (pool if pool is not None else _fetch_pool(msp_token))}
+    rows = [
+        {
+            "device": device,
+            "subscriptions": [
+                {"subscription": sub, "details": pool_by_id.get(sub.get("id"))}
+                for sub in device.get("subscription") or []
+            ],
+        }
+        for device in devices
+    ]
+    logger.info("Fetched tenant device subscriptions", customer=customer_name, devices=len(rows))
+    return CentralResponse(rows, DeviceSubscriptions.list_from_raw)

@@ -20,8 +20,10 @@ import aruba_client.subscriptions as subs_mod
 from aruba_client import (
     ArubaClientError,
     ArubaCustomerNotFoundError,
+    DeviceSubscriptions,
     Subscription,
     TenantSubscription,
+    get_device_subscriptions,
     get_expiring_subscriptions,
     get_msp_subscriptions,
     get_subscriptions,
@@ -291,3 +293,84 @@ class TestGetExpiringSubscriptions:
     def test_short_window(self, greenlake):
         result = get_expiring_subscriptions("ExampleUni", 10, now=NOW)
         assert [s.key for s in result] == ["KEYX"]
+
+
+# GreenLake device rows with the fields get_device_subscriptions reads (shape checked against the live API).
+SERIAL_DEVICES = [
+    {
+        "serialNumber": "CNAA000001",
+        "macAddress": "aa:bb:cc:00:00:01",
+        "deviceName": "EX-AP-0-01",
+        "model": "AP-535",
+        "deviceType": "AP",
+        "subscription": [_device_sub("sub-1", "KEY1", "2026-12-31T18:30:00.000Z")],
+    },
+    {
+        # Renewed: the old (eval) and the new subscription are both listed.
+        "serialNumber": "CNAA000002",
+        "macAddress": "aa:bb:cc:00:00:02",
+        "deviceName": "EX-AP-0-02",
+        "model": "AP-535",
+        "deviceType": "AP",
+        "subscription": [
+            _device_sub("sub-1", "KEY1", "2026-12-31T18:30:00.000Z"),
+            _device_sub("sub-2", "KEY2", "2030-01-01T00:00:00.000Z"),
+        ],
+    },
+    {"serialNumber": "CNAA000003", "deviceType": "AP", "subscription": []},
+]
+
+
+def _greenlake_devices(httpx_mock, devices, *, with_pool=True):
+    httpx_mock.add_response(url=re.compile(r".*/oauth2/abc123/token"), json=MSP_TOKEN_RESPONSE)
+    httpx_mock.add_response(url=re.compile(r".*/msp-tenants"), json=TENANTS_RESPONSE)
+    httpx_mock.add_response(url=re.compile(r".*/devices/v1/devices.*"), json=_page(devices))
+    if with_pool:
+        httpx_mock.add_response(url=re.compile(r".*/subscriptions/v1/subscriptions.*"), json=_page(POOL))
+
+
+class TestGetDeviceSubscriptions:
+    def test_one_row_per_device_with_its_subscriptions(self, msp_env, httpx_mock):
+        _greenlake_devices(httpx_mock, SERIAL_DEVICES)
+
+        first, renewed, unlicensed = get_device_subscriptions("ExampleUni").parsed()
+
+        assert (first.serial, first.mac, first.name, first.model, first.device_type) == (
+            "CNAA000001", "aa:bb:cc:00:00:01", "EX-AP-0-01", "AP-535", "AP"
+        )
+        assert first.end_time() == datetime(2026, 12, 31, 18, 30, tzinfo=UTC)
+        assert first.days_remaining(NOW) == 22
+        current = first.current()
+        assert current is not None and current.details is not None and current.details.is_eval
+        assert renewed.current() is not None and renewed.current().key == "KEY2"
+        assert renewed.end_time() == datetime(2030, 1, 1, tzinfo=UTC)
+        assert unlicensed.subscriptions == [] and unlicensed.end_time() is None
+        assert unlicensed.days_remaining(NOW) is None and not unlicensed.is_expired(NOW)
+
+    def test_filters_on_tenant_workspace(self, msp_env, httpx_mock):
+        _greenlake_devices(httpx_mock, SERIAL_DEVICES)
+        get_device_subscriptions("exampleuni")
+
+        device_request = next(r for r in httpx_mock.get_requests() if "/devices/v1/devices" in str(r.url))
+        assert device_request.url.params["filter"] == "tenantWorkspaceId eq 'aaaabbbbcccc'"
+
+    def test_given_pool_is_not_fetched_again(self, msp_env, httpx_mock):
+        _greenlake_devices(httpx_mock, SERIAL_DEVICES, with_pool=False)
+
+        rows = get_device_subscriptions("ExampleUni", pool=POOL).parsed()
+
+        assert not [r for r in httpx_mock.get_requests() if "/subscriptions/v1/" in str(r.url)]
+        assert rows[0].current().details.sku == "Q9Y58-EVALS"
+
+    def test_subscription_missing_from_pool_has_no_details(self, msp_env, httpx_mock):
+        _greenlake_devices(httpx_mock, SERIAL_DEVICES[:1], with_pool=False)
+
+        [row] = get_device_subscriptions("ExampleUni", pool=[]).parsed()
+
+        assert row.current().details is None and row.current().key == "KEY1"
+
+    def test_expired(self):
+        row = DeviceSubscriptions.from_raw(
+            {"device": {"serialNumber": "X"}, "subscriptions": [{"subscription": _device_sub("s", "K", "2026-01-01T00:00:00Z")}]}
+        )
+        assert row.is_expired(NOW) and row.days_remaining(NOW) < 0
