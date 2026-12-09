@@ -3,7 +3,7 @@
 All notable changes to `aruba-client`. Versions are the git tags and GitHub releases; release
 notes for each version are also on the [releases page](https://github.com/workfloworchestrator/aruba-client/releases).
 
-## 0.4.0 (unreleased)
+## 0.4.0 (2026-12-09)
 
 ### Added
 
@@ -28,7 +28,7 @@ notes for each version are also on the [releases page](https://github.com/workfl
 - A subscription can be shared by several tenants. `device_count` counts only the given tenant's devices.
 - Timestamps are timezone-aware: a timestamp without an offset, or a naive `now`, is read as UTC.
 
-[Full diff](https://github.com/workfloworchestrator/aruba-client/compare/0.3.0...main)
+[Full diff](https://github.com/workfloworchestrator/aruba-client/compare/0.3.0...0.4.0)
 
 ## 0.3.0 (2026-12-04)
 
